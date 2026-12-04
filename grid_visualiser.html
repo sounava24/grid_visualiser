@@ -1,0 +1,224 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Grid path visualiser</title>
+<style>
+:root{--bg:#f6f5f1;--card:#fff;--ink:#1d1d1b;--mut:#6b6a63;--line:#d9d7cf;--acc:#534AB7;--ok:#0F6E56;--warn:#854F0B;--bad:#A32D2D;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#171716;--card:#232321;--ink:#eeede8;--mut:#a3a199;--line:#3a3a36;--acc:#AFA9EC;--ok:#5DCAA5;--warn:#EF9F27;--bad:#F09595}}
+:root[data-theme="dark"]{--bg:#171716;--card:#232321;--ink:#eeede8;--mut:#a3a199;--line:#3a3a36;--acc:#AFA9EC;--ok:#5DCAA5;--warn:#EF9F27;--bad:#F09595}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 "Segoe UI",system-ui,sans-serif}
+main{max-width:760px;margin:0 auto;padding:16px}
+h1{font:600 22px/1.2 Georgia,"Times New Roman",serif;margin:4px 0 4px}
+p.s{margin:0 0 12px;color:var(--mut);font-size:14px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px;margin-bottom:12px}
+#stage{position:relative;height:340px;padding:0;overflow:hidden;touch-action:none}
+canvas{display:block;width:100%;height:100%;cursor:grab}
+#hud{position:absolute;left:10px;right:10px;top:8px;font-size:12px;color:var(--mut);pointer-events:none}
+.row{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;font-size:13px}
+.row label{display:flex;align-items:center;gap:5px;color:var(--mut)}
+.dot{width:10px;height:10px;border-radius:50%;display:inline-block}
+button{font:inherit;font-size:13px;padding:6px 12px;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--ink);cursor:pointer}
+button:hover{border-color:var(--acc)}
+.g{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}
+.g label{display:flex;flex-direction:column;font-size:12px;color:var(--mut);gap:3px}
+input[type=number]{font:inherit;font-size:14px;padding:6px 8px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink);width:100%}
+table{width:100%;border-collapse:collapse;font-size:14px}
+td{padding:6px 4px;border-bottom:1px solid var(--line);vertical-align:top}
+td:last-child{text-align:right;font-variant-numeric:tabular-nums;word-break:break-word}
+tr:last-child td{border:0}
+.t{font-weight:600}.ok{color:var(--ok)}.warn{color:var(--warn)}.bad{color:var(--bad)}
+h2{font:600 15px/1.3 Georgia,serif;margin:0 0 8px}
+</style></head><body><main>
+<h1>Grid path visualiser</h1>
+<p class="s">Drag to rotate, scroll or use the zoom buttons to get close. The grid shows all n × n nodes, and the numbers below are for the same grid.</p>
+<div class="card" id="stage"><canvas id="c" aria-label="3D grid of nodes with right, vertical and diagonal edges"></canvas><div id="hud"></div></div>
+<div class="card row">
+<label><span class="dot" style="background:#a5a5a5"></span><input type="checkbox" id="eR" checked>right 0.9</label>
+<label><span class="dot" style="background:#1D9E75"></span><input type="checkbox" id="eV" checked>vertical 0.85</label>
+<label><span class="dot" style="background:#D85A30"></span><input type="checkbox" id="eD" checked>diagonal 0.8</label>
+<label><input type="checkbox" id="rot" checked>spin</label>
+<button id="np">New random path</button><button id="zi">Zoom in</button><button id="zo">Zoom out</button>
+</div>
+<div class="card"><h2>Machine and grid</h2><div class="g">
+<label>Grid size n<input type="number" id="n" value="150" min="1" max="150"></label>
+<label>Cores<input type="number" id="cores" value="1" min="1"></label>
+<label>Computations per second per core<input type="number" id="ops" value="1e9"></label>
+<label>RAM (GB)<input type="number" id="ram" value="8"></label>
+<label>Disk (TB)<input type="number" id="disk" value="2"></label>
+<label>Bytes per stored number<input type="number" id="b" value="8" min="1"></label>
+<label>Years you will wait<input type="number" id="yrs" value="1" step="0.1"></label>
+</div></div>
+<p class="s" id="st" aria-live="polite"></p>
+<div class="card"><h2>Results</h2><table id="res"></table></div>
+<div class="card"><h2>Largest n brute force survives</h2><table id="mx"></table></div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+const $=id=>document.getElementById(id);
+const YEAR=31557600;
+const cache={};
+let run=0;
+function step(C,M,n){
+  const mk=()=>Array.from({length:n},()=>Array(n).fill(0n));
+  const GC=mk(),GM=mk();
+  const sc=Array.from({length:n},()=>Array(n+1).fill(0n)),sm=Array.from({length:n},()=>Array(n+1).fill(0n));
+  for(let v=0;v<n;v++)for(let u=n-1;u>=0;u--){sc[v][u]=sc[v][u+1]+(u>v?C[u][v]:0n);sm[v][u]=sm[v][u+1]+(u>v?M[u][v]:0n)}
+  for(let w=0;w<n;w++){
+    const hc=[],hm=[];let c=0n,m=0n;
+    for(let v=0;v<=w;v++){hc[v]=C[v][v]+sc[v][w+1];hm[v]=M[v][v]+sm[v][w+1];c+=hc[v];m+=hm[v]}
+    GC[w][w]=c;GM[w][w]=m+c;c=0n;m=0n;
+    for(let x=w-1;x>=0;x--){c+=hc[x+1];m+=hm[x+1]+2n*hc[x+1];GC[w][x]=c;GM[w][x]=m}
+  }
+  return [GC,GM];
+}
+function init(n){const mk=()=>Array.from({length:n},()=>Array(n).fill(0n));const C=mk(),M=mk();C[0][0]=1n;return [C,M]}
+function cj(n){
+  if(cache[n])return cache[n];
+  if(n===1)return cache[n]=[1n,0n];
+  let [C,M]=init(n);
+  for(let col=1;col<n;col++)[C,M]=step(C,M,n);
+  return cache[n]=[C[n-1][n-1],M[n-1][n-1]];
+}
+async function cjA(n,tok){
+  if(cache[n])return cache[n];
+  if(n===1)return cache[n]=[1n,0n];
+  let [C,M]=init(n);
+  for(let col=1;col<n;col++){
+    if(tok!==run)return null;
+    $('st').textContent='Counting paths for n = '+n+': column '+col+' of '+(n-1)+'…';
+    await new Promise(r=>setTimeout(r,0));
+    [C,M]=step(C,M,n);
+  }
+  return cache[n]=[C[n-1][n-1],M[n-1][n-1]];
+}
+function sci(x){
+  x=typeof x==='bigint'?x:BigInt(Math.round(x));
+  const s=x.toString();
+  return s.length<=7?Number(s).toLocaleString():s[0]+'.'+s.slice(1,3)+' × 10^'+(s.length-1);
+}
+function verdict(bytes,ram,disk){return bytes<=ram?['fits in RAM','ok']:bytes<=disk?['spills to disk','warn']:['disk full, crash','bad']}
+function rows(el,list){el.innerHTML=list.map(r=>`<tr><td>${r[0]}</td><td class="${r[2]||''}">${r[1]}</td></tr>`).join('')}
+function read(){
+  const g=id=>+$(id).value;
+  return {n:Math.max(1,Math.min(150,Math.floor(g('n'))||1)),cores:g('cores')||1,ops:g('ops')||1,ram:g('ram')*1e9,disk:g('disk')*1e12,b:g('b')||8,yrs:g('yrs')||1};
+}
+function render(p,paths,moves){
+  const speed=Math.max(1,Math.round(p.cores*p.ops)),secs=moves/BigInt(speed);
+  const budget=BigInt(Math.round(speed*p.yrs*YEAR)),B=BigInt(Math.max(1,Math.round(p.b))),ram=BigInt(Math.round(p.ram)),disk=BigInt(Math.round(p.disk));
+  const vp=verdict(paths*B,ram,disk),vs=verdict(moves*B,ram,disk);
+  const dpOps=4*p.n**3,dpMem=4*p.n**2*(10*p.n/8+32);
+  const dpOk=dpMem<=p.ram&&dpOps<=Number(budget);
+  rows($('res'),[
+    ['Paths from top-left to bottom-right',sci(paths)],
+    ['Total computations, all paths',sci(moves)],
+    ['Fewest computations for one path',p.n-1],
+    ['Brute-force time',moves<=budget?sci(secs)+' s':sci(secs/BigInt(YEAR))+' years',moves<=budget?'t ok':'t bad'],
+    ['Depth-first search memory',(2*p.n-2)*p.b+' bytes','ok'],
+    ['Store one number per path',vp[0],vp[1]],
+    ['Store every step',vs[0],vs[1]],
+    ['Smart counting (DP) time, memory',(dpOps/speed).toExponential(1)+' s, '+(dpMem/1e6).toFixed(1)+' MB',dpOk?'ok':'bad']
+  ]);
+  const best={t:0,rp:0,dp:0,rs:0,ds:0};
+  for(let n=1;n<=30;n++){
+    const [a,m]=cj(n);
+    if(m<=budget)best.t=n;
+    if(a*B<=ram)best.rp=n;if(a*B<=disk)best.dp=n;
+    if(m*B<=ram)best.rs=n;if(m*B<=disk)best.ds=n;
+  }
+  let dn=1;while(dn<5000&&4*(dn+1)**2*(10*(dn+1)/8+32)<=p.ram)dn++;
+  rows($('mx'),[
+    ['Time limit',best.t],['One number per path, RAM',best.rp],['One number per path, disk',best.dp],
+    ['Every step, RAM',best.rs],['Every step, disk',best.ds],['Smart counting (DP), RAM',dn+' (estimate)']
+  ]);
+}
+async function compute(){
+  const p=read(),tok=++run;
+  let r=cache[p.n];
+  if(!r){r=await cjA(p.n,tok);if(!r)return}
+  $('st').textContent='';
+  render(p,r[0],r[1]);
+}
+let calcT,lastN=0;
+['n','cores','ops','ram','disk','b','yrs'].forEach(id=>$(id).addEventListener('input',()=>{
+  clearTimeout(calcT);
+  calcT=setTimeout(()=>{if(read().n!==lastN)build();compute()},200);
+}));
+
+const cv=$('c'),R=new THREE.WebGLRenderer({canvas:cv,antialias:true,alpha:true});
+R.setPixelRatio(Math.min(devicePixelRatio,2));
+const S=new THREE.Scene(),cam=new THREE.PerspectiveCamera(45,1,0.1,200);
+cam.position.set(0,0,innerWidth<500?19:14);
+const G=new THREE.Group();S.add(G);
+const gR=new THREE.Group(),gV=new THREE.Group(),gD=new THREE.Group(),gN=new THREE.Group(),gP=new THREE.Group();
+G.add(gR,gV,gD,gN,gP);
+let ball,pathCurve,pathT=0,M=6,gap=1.6;
+function clear(g){while(g.children.length){const o=g.children.pop();o.geometry&&o.geometry.dispose()}}
+function line(pts,col,op){return new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts),new THREE.LineBasicMaterial({color:col,transparent:true,opacity:op}))}
+function segs(arr,col,op){const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.BufferAttribute(new Float32Array(arr),3));return new THREE.LineSegments(g,new THREE.LineBasicMaterial({color:col,transparent:true,opacity:op}))}
+const pos=(r,c)=>new THREE.Vector3((c-(M-1)/2)*gap,((M-1)/2-r)*gap,0);
+function seg(a,b,arr){arr.push(a.x,a.y,a.z,b.x,b.y,b.z)}
+function build(){
+  const n=read().n;lastN=n;
+  M=Math.max(2,n);gap=Math.min(1.6,12/(M-1));
+  [gR,gV,gD,gN,gP].forEach(clear);
+  const small=M<=8,allDiag=M<=24;
+  const R_=[],V_=[],D_=[];
+  for(let r=0;r<M;r++)for(let c=0;c<M;c++){
+    if(c<M-1)seg(pos(r,c),pos(r,c+1),R_);
+    if(r<M-1)seg(pos(r,c),pos(r+1,c),V_);
+    if(c<M-1&&(allDiag||(r===0&&c===0)))for(let r2=r+1;r2<M;r2++)seg(pos(r,c),pos(r2,c+1),D_);
+    if(small)for(let r2=r+2;r2<M;r2++){
+      const a=pos(r,c),b=pos(r2,c),m=a.clone().add(b).multiplyScalar(.5);m.z=(r2-r)*.45;
+      gV.add(line(new THREE.QuadraticBezierCurve3(a,m,b).getPoints(20),0x1D9E75,.5));
+    }
+  }
+  gR.add(segs(R_,0x888780,small?.6:.45));gV.add(segs(V_,0x1D9E75,.8));gD.add(segs(D_,0xD85A30,allDiag?.35:.8));
+  if(small){
+    const sg=new THREE.SphereGeometry(gap*.11,16,12);
+    for(let r=0;r<M;r++)for(let c=0;c<M;c++){const s=new THREE.Mesh(sg,new THREE.MeshBasicMaterial({color:0x9a988f}));s.position.copy(pos(r,c));gN.add(s)}
+  }else{
+    const pa=new Float32Array(M*M*3);let i=0;
+    for(let r=0;r<M;r++)for(let c=0;c<M;c++){const v=pos(r,c);pa[i++]=v.x;pa[i++]=v.y;pa[i++]=v.z}
+    const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.BufferAttribute(pa,3));
+    gN.add(new THREE.Points(g,new THREE.PointsMaterial({color:0x9a988f,size:Math.max(gap*.45,.03),sizeAttenuation:true})));
+  }
+  const eg=new THREE.SphereGeometry(Math.max(gap*.22,.08),16,12);
+  [[0,0],[M-1,M-1]].forEach(([r,c])=>{const s=new THREE.Mesh(eg,new THREE.MeshBasicMaterial({color:0x7F77DD}));s.position.copy(pos(r,c));gN.add(s)});
+  newPath();
+  $('hud').textContent=(n<2?'n = 1: a single node, drawn as 2 × 2':n+' × '+n+' = '+(n*n).toLocaleString()+' nodes')+(allDiag?'':'. Diagonals and jumps are drawn only from the start node and the sample path, because the full graph has millions of edges')+'.';
+}
+function newPath(){
+  clear(gP);
+  const mid=[];for(let i=0;i<M-2;i++)mid.push(Math.floor(Math.random()*M));
+  mid.sort((a,b)=>a-b);
+  const rows=[0,...mid,M-1];
+  const pts=rows.map((r,c)=>pos(r,c)),cp=new THREE.CurvePath();
+  for(let i=0;i<pts.length-1;i++)cp.add(new THREE.LineCurve3(pts[i],pts[i+1]));
+  pathCurve=cp;
+  gP.add(new THREE.Mesh(new THREE.TubeGeometry(cp,M*2,Math.max(gap*.07,.012),6,false),new THREE.MeshBasicMaterial({color:0xEF9F27})));
+  ball=new THREE.Mesh(new THREE.SphereGeometry(Math.max(gap*.2,.06),12,10),new THREE.MeshBasicMaterial({color:0xFAC775}));
+  gP.add(ball);pathT=0;
+}
+$('np').onclick=newPath;
+$('zi').onclick=()=>cam.position.z=Math.max(1.5,cam.position.z*.7);
+$('zo').onclick=()=>cam.position.z=Math.min(60,cam.position.z/.7);
+cv.addEventListener('wheel',e=>{e.preventDefault();cam.position.z=Math.min(60,Math.max(1.5,cam.position.z*(e.deltaY>0?1.1:.9)))},{passive:false});
+[['eR',gR],['eV',gV],['eD',gD]].forEach(([id,g])=>$(id).onchange=e=>g.visible=e.target.checked);
+let drag=false,lx=0,ly=0;
+cv.addEventListener('pointerdown',e=>{drag=true;lx=e.clientX;ly=e.clientY;cv.setPointerCapture(e.pointerId)});
+cv.addEventListener('pointerup',()=>drag=false);
+cv.addEventListener('pointermove',e=>{if(!drag)return;G.rotation.y+=(e.clientX-lx)*.008;G.rotation.x+=(e.clientY-ly)*.008;lx=e.clientX;ly=e.clientY});
+function size(){const w=cv.parentElement.clientWidth,h=cv.parentElement.clientHeight;R.setSize(w,h,false);cam.aspect=w/h;cam.updateProjectionMatrix()}
+new ResizeObserver(size).observe(cv.parentElement);
+G.rotation.set(.35,-.5,0);
+const still=matchMedia('(prefers-reduced-motion: reduce)').matches;
+if(still)$('rot').checked=false;
+(function loop(){
+  requestAnimationFrame(loop);
+  if($('rot').checked&&!drag)G.rotation.y+=.004;
+  if(pathCurve&&!still){pathT=(pathT+.004)%1;ball.position.copy(pathCurve.getPoint(pathT))}
+  R.render(S,cam);
+})();
+size();build();compute();
+</script></main></body></html>
